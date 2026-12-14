@@ -1,13 +1,20 @@
 import os
 
+_BITS = tuple(1 << k for k in range(128))  # vertex bits; spec caps N at 40
+
 def solve(n, adj):
     # Exact minimum vertex cover = n - maximum independent set (MIS).
     # Per connected component: min-degree greedy incumbent, then branch
     # and bound over vertex bitmasks with degree<=1 reductions and a
     # greedy clique-cover upper bound on the MIS size still reachable.
     dense = sum(a.bit_count() for a in adj) >= 42 * n  # avg degree >= 21
+    # Branch vertex is least-degree when dense, most-degree otherwise.
+    # XOR-ing degrees with flip (all-ones above any possible degree)
+    # reverses their order, so one extremum scan serves both cases
+    # instead of tracking min and max on every search node.
+    flip = (1 << n.bit_length()) - 1 if dense else 0
 
-    def component(mask):
+    def component(mask, adj=adj, bc=int.bit_count):
         m = mask
         best = 0
         while m:  # greedy independent set, least neighbours first
@@ -18,22 +25,23 @@ def solve(n, adj):
                 b = mm & -mm
                 mm ^= b
                 nb = adj[b.bit_length() - 1] & m
-                d = nb.bit_count()
+                d = bc(nb)
                 if d < bd:
                     bd = d
                     bb = b
                     bnb = nb
+                    if d == 0:  # cannot beat it; same pick as a full scan
+                        break
             best += 1
             m &= ~(bb | bnb)
 
-        def f(mask, cur):
+        def f(mask, cur, adj=adj, flip=flip, bc=int.bit_count):
             nonlocal best
             while True:
                 mm = mask
                 found = False
                 bd = -1
-                md = 99
-                bb = bnb = mb = mnb = 0
+                bb = bnb = 0
                 while mm:
                     b = mm & -mm
                     mm ^= b
@@ -43,15 +51,11 @@ def solve(n, adj):
                         mask &= ~(b | nb)
                         found = True
                         break
-                    d = nb.bit_count()
+                    d = bc(nb) ^ flip
                     if d > bd:
                         bd = d
                         bb = b
                         bnb = nb
-                    if d < md:
-                        md = d
-                        mb = b
-                        mnb = nb
                 if not found or not mask:
                     break
             if not mask:
@@ -76,10 +80,10 @@ def solve(n, adj):
                     cand &= adj[b2.bit_length() - 1]
             if cnt <= limit:
                 return
-            if dense:  # branch on a least-degree vertex, take it first
-                f(mask & ~(mb | mnb), cur + 1)
-                f(mask & ~mb, cur)
-            else:  # branch on a most-degree vertex, drop it first
+            if flip:  # dense: bb is least-degree, take it first
+                f(mask & ~(bb | bnb), cur + 1)
+                f(mask & ~bb, cur)
+            else:  # bb is most-degree, drop it first
                 f(mask & ~bb, cur)
                 f(mask & ~(bb | bnb), cur + 1)
 
@@ -112,6 +116,7 @@ def main():
     with open(indir + "/" + name, "rb") as fh:
         data = list(map(int, fh.read().split()))
     out = []
+    bits = _BITS
     i = 1
     for _ in range(data[0]):
         n = data[i]
@@ -122,8 +127,8 @@ def main():
             u = data[i]
             v = data[i + 1]
             i += 2
-            adj[u] |= 1 << v
-            adj[v] |= 1 << u
+            adj[u] |= bits[v]
+            adj[v] |= bits[u]
         out.append(str(solve(n, adj)))
     fd = os.open(outdir + "/" + name[:-3] + ".out",
                  os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
